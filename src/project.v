@@ -10,7 +10,7 @@ module tt_um_Parofi_contador_sensores (
     input  wire       clk,      // Reloj del sistema (ej. 10 MHz en Tiny Tapeout)
     input  wire       rst_n     // Reset maestro (activo en bajo)
 );
-
+/*
     // =========================================================================
     // 1. ENTRADAS Y SINCRONIZACIÓN DE SENSORES
     // =========================================================================
@@ -32,7 +32,71 @@ module tt_um_Parofi_contador_sensores (
             sync_int <= {sync_int[0], sensor_int};
         end
     end
+*/
+    // =========================================================================
+    // 1. ENTRADAS, SINCRONIZACIÓN Y DEBOUNCER (5 ms @ 10 MHz)
+    // =========================================================================
+    wire sensor_ext = ui_in[0]; // Sensor Exterior en ui_in[0]
+    wire sensor_int = ui_in[1]; // Sensor Interior en ui_in[1]
 
+    // Sincronizadores de doble flip-flop (evitan metaestabilidad)
+    reg [1:0] sync_ext, sync_int;
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            sync_ext <= 2'b00;
+            sync_int <= 2'b00;
+        end else begin
+            sync_ext <= {sync_ext[0], sensor_ext};
+            sync_int <= {sync_int[0], sensor_int};
+        end
+    end
+
+    // Filtros antirrebote (Debouncers)
+    // 50,000 ciclos a 10 MHz = 5 ms de estabilidad requerida
+    localparam [15:0] DEBOUNCE_MAX = 16'd50000;
+
+    reg [15:0] cnt_ext, cnt_int;
+    reg        ext_limpio, int_limpio;
+
+    // Debouncer Sensor Exterior
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            cnt_ext    <= 16'd0;
+            ext_limpio <= 1'b0;
+        end else begin
+            if (sync_ext[1] == ext_limpio) begin
+                cnt_ext <= 16'd0; // La señal no ha cambiado, reinicia contador
+            end else begin
+                if (cnt_ext == DEBOUNCE_MAX) begin
+                    ext_limpio <= sync_ext[1]; // Cambió de forma estable por 5 ms
+                    cnt_ext    <= 16'd0;
+                end else begin
+                    cnt_ext <= cnt_ext + 16'd1;
+                end
+            end
+        end
+    end
+
+    // Debouncer Sensor Interior
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            cnt_int    <= 16'd0;
+            int_limpio <= 1'b0;
+        end else begin
+            if (sync_int[1] == int_limpio) begin
+                cnt_int <= 16'd0; // La señal no ha cambiado, reinicia contador
+            end else begin
+                if (cnt_int == DEBOUNCE_MAX) begin
+                    int_limpio <= sync_int[1]; // Cambió de forma estable por 5 ms
+                    cnt_int    <= 16'd0;
+                end else begin
+                    cnt_int <= cnt_int + 16'd1;
+                end
+            end
+        end
+    end
+    
     // =========================================================================
     // 2. MÁQUINA DE ESTADOS DE PASO BIDIRECCIONAL (SET / RESET)
     // =========================================================================
